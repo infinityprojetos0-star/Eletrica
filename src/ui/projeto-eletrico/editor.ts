@@ -514,11 +514,30 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
               <option value="nao" ${projeto.aterramento === false ? "selected" : ""}>Aterramento: passar PE</option>
             </select>
             <select id="peMetodo" class="pe-select" title="Método de instalação NBR 5410">
-              <option value="A1" ${projeto.metodoInstalacao === "A1" ? "selected" : ""}>Método A1</option>
-              <option value="B1" ${!projeto.metodoInstalacao || projeto.metodoInstalacao === "B1" ? "selected" : ""}>Método B1</option>
-              <option value="B2" ${projeto.metodoInstalacao === "B2" ? "selected" : ""}>Método B2</option>
-              <option value="C" ${projeto.metodoInstalacao === "C" ? "selected" : ""}>Método C</option>
+              ${["A1", "A2", "B1", "B2", "C", "D", "E"]
+                .map(
+                  (m) =>
+                    `<option value="${m}" ${(projeto.metodoInstalacao || "B1") === m ? "selected" : ""}>Método ${m}</option>`
+                )
+                .join("")}
             </select>
+            <select id="peIsolacao" class="pe-select" title="Isolação dos condutores">
+              <option value="pvc" ${projeto.isolacao !== "xlpe" ? "selected" : ""}>PVC 70 °C</option>
+              <option value="xlpe" ${projeto.isolacao === "xlpe" ? "selected" : ""}>EPR/XLPE 90 °C</option>
+            </select>
+            <select id="peEsquema" class="pe-select" title="Esquema de aterramento (NBR 5410)">
+              ${["TN", "TT", "IT"]
+                .map(
+                  (e) =>
+                    `<option value="${e}" ${(projeto.esquemaAterramento || "TN") === e ? "selected" : ""}>Esquema ${e}</option>`
+                )
+                .join("")}
+            </select>
+            <label class="pe-field-inline" id="peRaWrap" title="Resistência de aterramento medida (esquema TT)" style="${projeto.esquemaAterramento === "TT" ? "" : "display:none"}">
+              RA
+              <input type="number" id="peRa" class="pe-select pe-input-sm" min="0" step="1" placeholder="Ω" value="${Number(projeto.resistenciaAterramentoOhm) > 0 ? Number(projeto.resistenciaAterramentoOhm) : ""}" />
+              <span class="hint">Ω</span>
+            </label>
             <label class="pe-field-inline" title="Icc aproximado no QDC (kA)">
               Icc
               <input type="number" id="peIcc" class="pe-select pe-input-sm" min="1" max="50" step="0.5" value="${Number(projeto.iccKA) || 6}" />
@@ -752,6 +771,25 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
         projeto.metodoInstalacao = e.target.value || "B1";
         save();
         ctx.toast?.("Método atualizado — rode Analisar NBR 5410 de novo");
+      });
+      root.querySelector("#peIsolacao")?.addEventListener("change", (e) => {
+        projeto.isolacao = e.target.value === "xlpe" ? "xlpe" : "pvc";
+        save();
+        ctx.toast?.("Isolação atualizada — rode a análise de novo");
+      });
+      root.querySelector("#peEsquema")?.addEventListener("change", (e) => {
+        projeto.esquemaAterramento = e.target.value || "TN";
+        const raWrap = root.querySelector("#peRaWrap");
+        if (raWrap) raWrap.style.display = projeto.esquemaAterramento === "TT" ? "" : "none";
+        save();
+        ctx.toast?.("Esquema de aterramento atualizado — rode a análise de novo");
+      });
+      root.querySelector("#peRa")?.addEventListener("change", (e) => {
+        const v = Number(e.target.value);
+        projeto.resistenciaAterramentoOhm = v > 0 ? Math.round(v * 10) / 10 : null;
+        e.target.value = projeto.resistenciaAterramentoOhm != null ? String(projeto.resistenciaAterramentoOhm) : "";
+        save();
+        ctx.toast?.("RA atualizada — rode a análise de novo");
       });
       root.querySelector("#peIcc")?.addEventListener("change", (e) => {
         const v = Math.max(1, Math.min(50, Number(e.target.value) || 6));
@@ -3442,7 +3480,8 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
         ? `<ul class="hint" style="margin:0;padding-left:16px;line-height:1.45">
             <li>Distância: <strong>${Number(alim.entrada?.comprimentoM || 0).toFixed(1)} m</strong> · FD <strong>${alim.entrada?.fatorDemanda}</strong></li>
             <li>Demanda: <strong>${alim.entrada?.potenciaDemandaW || 0} W</strong> · Ib <strong>${Number(alim.ib || 0).toFixed(1)} A</strong></li>
-            <li>Cabo: <strong>${alim.cabo?.secao} mm²</strong> · DJ entrada <strong>${alim.disjuntor?.In} A ${alim.disjuntor?.polos}P</strong></li>
+            <li>Cabo: <strong>${alim.cabo?.secao} mm²</strong>${alim.pe ? ` · PE <strong>${alim.pe.secao} mm²</strong>` : ""} · DJ entrada <strong>${alim.disjuntor?.In} A ${alim.disjuntor?.polos}P</strong></li>
+            ${alim.i2t ? `<li>Curto I²t: ${alim.i2t.ok ? "✓" : `<span class="warn">conferir (seção mín. ${alim.i2t.secaoMin} mm²)</span>`}</li>` : ""}
             <li>Queda alim.: <strong>${Number(alim.queda?.pct || 0).toFixed(2)}%</strong> · total (alim.+circuitos): <strong>${Number(alim.quedaTotalPct || 0).toFixed(2)}%</strong> ${alim.okInstalacao4 ? "✓" : "⚠ >4%"}</li>
             <li>Eletroduto: <strong>${escapeHtml(String(alim.eletroduto || "—"))}</strong></li>
           </ul>`
@@ -3603,7 +3642,17 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
       const dimR = a?.dimResumo;
       const dimHtml = dimR
         ? `<ul class="hint" style="margin:0;padding-left:16px;line-height:1.45">
-            <li>Método: <strong>${escapeHtml(dimR.metodoId || "B1")}</strong></li>
+            <li>Método: <strong>${escapeHtml(dimR.metodoId || "B1")}</strong> · ${dimR.isolacao === "xlpe" ? "EPR/XLPE 90 °C" : "PVC 70 °C"}</li>
+            ${
+              dimR.choque
+                ? `<li>Choque (${escapeHtml(dimR.esquema || "TN")}): <strong>${dimR.choque.ok}/${dimR.total}</strong> ok${dimR.choque.porDr ? ` (${dimR.choque.porDr} pelo DR)` : ""} ${dimR.choque.fail ? `· <span class="warn">${dimR.choque.fail} sem seccionamento</span>` : ""}${dimR.choque.semPe ? ` · ${dimR.choque.semPe} sem PE` : ""}</li>`
+                : ""
+            }
+            ${
+              dimR.i2t
+                ? `<li>Curto I²t: <strong>${dimR.i2t.ok}/${dimR.total}</strong> ok ${dimR.i2t.alerta ? `· <span class="warn">${dimR.i2t.alerta} conferir catálogo/seção</span>` : "✓"}</li>`
+                : ""
+            }
             <li>Queda acumulada: <strong>${Number(dimR.quedaAcumuladaPct || 0).toFixed(2)}%</strong> (${escapeHtml(dimR.quedaLimite || "4%")}) ${dimR.quedaOk ? "✓" : "⚠"}</li>
             <li>Eletroduto (ocup.): <strong>${escapeHtml(String(dimR.eletrodutoMm || "—"))}</strong></li>
             ${dimR.avisosCriticos?.length ? `<li class="warn">${dimR.avisosCriticos.length} aviso(s) crítico(s)</li>` : ""}
@@ -3648,6 +3697,7 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
           <p class="hint">${projeto.rooms.length} cômodo(s) · ${(projeto.arch || []).length} porta/janela · ${projeto.points.length} ponto(s) · ${projeto.conduits.length} conduíte(s)
             · Sistema: ${escapeHtml(sistLabel)} · PD ${Number(projeto.peDireitoM || 2.8).toFixed(2)} m
             · Método: ${escapeHtml(projeto.metodoInstalacao || "B1")}
+            · Esquema: ${escapeHtml(projeto.esquemaAterramento || "TN")}
             · Aterramento: ${projeto.aterramento === false ? "passar PE" : "sim"}</p>
         </div>
         <div class="pe-analysis-grid">

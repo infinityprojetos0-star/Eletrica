@@ -2577,8 +2577,8 @@ export function initApp() {
       <div class="hero-note" style="margin-bottom:16px">
         <div>
           <h3>Dimensionamento NBR 5410</h3>
-          <p>Cabo, disjuntor, queda, agrupamento, método de instalação, ocupação de eletroduto e partida aproximada. Assistente — não substitui projeto assinado.</p>
-          <div class="source-pill">NBR 5410 · Cu PVC 70 °C · A1/B1/B2/C</div>
+          <p>Cabo, disjuntor, queda, agrupamento, método de instalação, PE, curto (I²t), proteção contra choque (TN/TT/IT), ocupação de eletroduto e partida aproximada. Assistente — não substitui projeto assinado.</p>
+          <div class="source-pill">NBR 5410 · Cu/Al · PVC/XLPE · A1–E · TN/TT/IT</div>
         </div>
       </div>
       <div class="grid grid-2" style="align-items:start;gap:16px">
@@ -2602,9 +2602,26 @@ export function initApp() {
             <div class="field"><label>Agrupamento</label>
               <select id="nbrAgr">${NBR5410.FATOR_AGRUPAMENTO.filter((a) => !String(a.id).includes("-") && a.id !== "8+").map((a) => `<option value="${a.id}">${a.label}</option>`).join("")}</select>
             </div>
-            <div class="field"><label>Temp. ambiente</label>
-              <select id="nbrTemp">${NBR5410.FATOR_TEMP.map((a) => `<option value="${a.id}">${a.label}</option>`).join("")}</select>
+            <div class="field"><label>Temp. ambiente (solo no método D)</label>
+              <select id="nbrTemp">${NBR5410.FATOR_TEMP.map((a) => `<option value="${a.id}" ${a.id === "30" ? "selected" : ""}>${a.label}</option>`).join("")}</select>
             </div>
+            <div class="field"><label>Material do condutor</label>
+              <select id="nbrMaterial">${NBR5410.MATERIAIS.map((m) => `<option value="${m.id}">${m.label}</option>`).join("")}</select>
+            </div>
+            <div class="field"><label>Isolação</label>
+              <select id="nbrIsolacao">${NBR5410.ISOLACOES.map((i) => `<option value="${i.id}">${i.label}</option>`).join("")}</select>
+            </div>
+            <div class="field"><label>Condutores carregados</label>
+              <select id="nbrCarregados">
+                <option value="auto">Automático (2 mono/bi · 3 tri)</option>
+                <option value="2">2 (F+N ou F+F)</option>
+                <option value="3">3 (2F+N, 3F, 3F+N)</option>
+              </select>
+            </div>
+            <div class="field"><label>Esquema de aterramento</label>
+              <select id="nbrEsquema">${NBR5410.ESQUEMAS_ATERRAMENTO.map((e) => `<option value="${e.id}">${e.label}</option>`).join("")}</select>
+            </div>
+            <div class="field" id="nbrRaWrap" style="display:none"><label>Resistência de aterramento RA (Ω)</label><input id="nbrRa" type="number" min="0" step="1" placeholder="medida (TT)" /></div>
             <div class="field"><label>Polos do disjuntor</label>
               <select id="nbrPolos">
                 <option value="1">1P (fase + PE)</option>
@@ -2658,6 +2675,13 @@ export function initApp() {
               ${metodos.map((m) => `<option value="${m.id}" ${m.id === "B1" ? "selected" : ""}>${m.label}</option>`).join("")}
             </select>
           </div>
+          <div class="field"><label>Material</label>
+            <select id="alimMaterial">${NBR5410.MATERIAIS.map((m) => `<option value="${m.id}">${m.label}</option>`).join("")}</select>
+          </div>
+          <div class="field"><label>Isolação</label>
+            <select id="alimIsolacao">${NBR5410.ISOLACOES.map((i) => `<option value="${i.id}">${i.label}</option>`).join("")}</select>
+          </div>
+          <div class="field"><label>Icc no padrão (kA)</label><input id="alimIcc" type="number" value="6" min="1" max="50" step="0.5" /></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button class="btn btn-primary" id="alimCalc">Dimensionar alimentador</button>
@@ -2676,6 +2700,9 @@ export function initApp() {
       document.getElementById("nbrPolos").value = String(t.polos || 1);
     };
     document.getElementById("nbrTipo").onchange = applyTipoDefaults;
+    document.getElementById("nbrEsquema").onchange = (e) => {
+      document.getElementById("nbrRaWrap").style.display = e.target.value === "TT" ? "" : "none";
+    };
 
     const paintResult = (r) => {
       lastDimensionamento = r;
@@ -2700,13 +2727,15 @@ export function initApp() {
         <p style="color:var(--text-muted);font-size:.85rem;margin-bottom:14px">${r.disclaimer}</p>
         <div class="grid grid-2" style="gap:10px;margin-bottom:14px">
           <div class="calc-result" style="margin:0"><div class="label">Corrente de projeto (Ib)</div><div class="value" style="font-size:1.4rem">${r.ib.toFixed(2)} A</div></div>
-          <div class="calc-result" style="margin:0"><div class="label">Cabo · ${r.entrada.metodoId || "B1"}</div><div class="value" style="font-size:1.4rem">${r.cabo.secao} mm²</div></div>
+          <div class="calc-result" style="margin:0"><div class="label">Cabo · ${r.cabo.metodoId || r.entrada.metodoId || "B1"} · ${r.cabo.material === "al" ? "Al" : "Cu"} ${r.cabo.isolacao === "xlpe" ? "XLPE" : "PVC"}</div><div class="value" style="font-size:1.4rem">${r.cabo.secao} mm²</div></div>
           <div class="calc-result" style="margin:0"><div class="label">Disjuntor</div><div class="value" style="font-size:1.4rem">${r.disjuntor.In} A · ${r.disjuntor.polos}P · ${r.disjuntor.curva}</div></div>
           <div class="calc-result" style="margin:0"><div class="label">Queda de tensão</div><div class="value" style="font-size:1.4rem">${r.queda.pct.toFixed(2)}% ${quedaOk ? "✓" : "!"}</div></div>
         </div>
         <div style="font-size:.86rem;color:var(--text-muted);line-height:1.55;margin-bottom:12px">
-          Iz cabo: ${r.cabo.iz.toFixed(1)} A · Iz·k (k=${r.entrada.k.toFixed(2)}): ${r.cabo.izCorrigida.toFixed(1)} A<br/>
-          Cabo ≈ ${r.metrosCabo.toFixed(0)} m (${r.nCondutores} cond.) · Neutro ≈ ${(r.metrosNeutro || 0).toFixed(0)} m · PE ≈ ${(r.metrosPe || 0).toFixed(0)} m<br/>
+          Iz cabo: ${r.cabo.iz.toFixed(1)} A · Iz·k (k=${r.entrada.k.toFixed(2)}): ${r.cabo.izCorrigida.toFixed(1)} A · ${r.cabo.nCarregados || 2} condutores carregados<br/>
+          Cabo ≈ ${r.metrosCabo.toFixed(0)} m (${r.nCondutores} cond.) · Neutro ≈ ${(r.metrosNeutro || 0).toFixed(0)} m · PE ≈ ${(r.metrosPe || 0).toFixed(0)} m${r.pe ? ` · PE ${r.pe.secao} mm²` : ""}<br/>
+          ${r.choque ? `Choque (${r.choque.esquema}): U0 ${r.choque.u0} V · t ≤ ${r.choque.tempoMaxS} s${r.choque.lmaxM != null ? ` · Lmax ${r.choque.lmaxM} m` : ""}${r.choque.iccMinA != null ? ` · Icc mín. ≈ ${r.choque.iccMinA} A` : ""}<br/>` : ""}
+          ${r.i2t ? `I²t: cabo ${r.i2t.i2tCabo.toLocaleString("pt-BR")} A²s · DJ ${r.i2t.i2tDisjuntor.toLocaleString("pt-BR")} A²s (seção mín. ${r.i2t.secaoMin} mm²)<br/>` : ""}
           Eletroduto: ${r.eletroduto} · ocupação ${r.eletrodutoCalc?.ocupacaoPct ?? "—"}% (lim. ${r.eletrodutoCalc?.limitePct ?? "—"}%)<br/>
           ${r.partida?.fator > 1 ? `Partida ≈ ${r.partida.correnteA.toFixed(0)} A (${r.partida.fator}×Ib) · ` : ""}
           DR: ${r.dr ? "sim" : "não"} · Icc ref. ${r.icc?.iccKA ?? "—"} kA
@@ -2773,6 +2802,14 @@ export function initApp() {
         polos: Number(document.getElementById("nbrPolos").value),
         fases: Number(document.getElementById("nbrPolos").value) === 3 ? 3 : 1,
         iccKA: Number(document.getElementById("nbrIcc").value) || 6,
+        material: document.getElementById("nbrMaterial").value,
+        isolacao: document.getElementById("nbrIsolacao").value,
+        nCarregados: document.getElementById("nbrCarregados").value,
+        esquema: document.getElementById("nbrEsquema").value,
+        raOhm: (() => {
+          const v = Number(document.getElementById("nbrRa").value);
+          return v > 0 ? v : undefined;
+        })(),
         nCircuitosEletroduto: (() => {
           const id = document.getElementById("nbrAgr").value;
           if (id === "7+") return 7;
@@ -2818,6 +2855,9 @@ export function initApp() {
         uso: document.getElementById("alimUso").value,
         fatorDemanda: fdRaw ? Number(fdRaw) : null,
         metodoId: document.getElementById("alimMetodo").value || "B1",
+        material: document.getElementById("alimMaterial").value,
+        isolacao: document.getElementById("alimIsolacao").value,
+        iccKA: Number(document.getElementById("alimIcc").value) || 6,
         quedaInternaMaxPct: Number(document.getElementById("alimQi").value) || 0
       });
       lastAlimentador = { ...alim, _kind: "alimentador" };
@@ -2842,6 +2882,7 @@ export function initApp() {
         </div>
         <div class="hint" style="line-height:1.5">
           FD ${alim.entrada.fatorDemanda} · demanda ${alim.entrada.potenciaDemandaW} W<br/>
+          ${alim.cabo.material === "al" ? "Alumínio" : "Cobre"} ${alim.cabo.isolacao === "xlpe" ? "EPR/XLPE" : "PVC"} · ${alim.cabo.nCarregados} carregados · PE ${alim.pe?.secao ?? "—"} mm²<br/>
           Queda no trecho: ${alim.queda.pct.toFixed(2)}% (meta ${alim.entrada.limiteQuedaPct}%) · + circuitos ${alim.quedaInternaMaxPct.toFixed(2)}%<br/>
           Eletroduto ${alim.eletroduto} · ocupação ${alim.eletrodutoCalc?.ocupacaoPct ?? "—"}%
         </div>

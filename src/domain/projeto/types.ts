@@ -633,10 +633,16 @@ import { todayISO, uid } from "../../data/catalog";
        * true = já possui aterramento · false = precisa passar cabo de aterramento (PE)
        */
       aterramento: true,
-      /** Método de instalação NBR — A1 | B1 | B2 | C */
+      /** Método de instalação NBR — A1 | A2 | B1 | B2 | C | D | E */
       metodoInstalacao: "B1",
       tempAmbienteId: "30",
       iccKA: 6,
+      /** Isolação dos condutores — pvc (70 °C) | xlpe (EPR/XLPE 90 °C) */
+      isolacao: "pvc",
+      /** Esquema de aterramento — TN | TT | IT */
+      esquemaAterramento: "TN",
+      /** Resistência de aterramento medida (Ω) — usada no TT */
+      resistenciaAterramentoOhm: null,
       /** Distância do padrão (medidor) até o QDC, em metros */
       distanciaPadraoQdcM: 15,
       /** Fator de demanda (0–1). Vazio/auto = tabela simplificada */

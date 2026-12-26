@@ -416,6 +416,9 @@ function polylineLength(verts) {
   function analisar(projeto, { produtos, servicos, modoPreco } = {}) {
     const uso = projeto.uso === "comercial" ? "comercial" : "residencial";
     const sistema = resolveSistema(projeto);
+    const esquemaAterr = ["TN", "TT", "IT"].includes(String(projeto.esquemaAterramento || "").toUpperCase())
+      ? String(projeto.esquemaAterramento).toUpperCase()
+      : "TN";
     const lim =
       (typeof PreProjeto !== "undefined" && PreProjeto.LIMITES?.[uso]) || {
         pontosIlumPorCircuito: 10,
@@ -903,7 +906,15 @@ function polylineLength(verts) {
         metodoId: projeto.metodoInstalacao || "B1",
         nCircuitosEletroduto: nAgr,
         iccKA: projeto.iccKA != null ? Number(projeto.iccKA) : 6,
-        dr: circ.tipoId === "tug" || circ.tipoId === "chuveiro" || circ.tipoId === "tue",
+        isolacao: projeto.isolacao || "pvc",
+        esquema: esquemaAterr,
+        raOhm: Number(projeto.resistenciaAterramentoOhm) > 0 ? Number(projeto.resistenciaAterramentoOhm) : undefined,
+        temPe: incluiPe,
+        dr:
+          esquemaAterr === "TT" ||
+          circ.tipoId === "tug" ||
+          circ.tipoId === "chuveiro" ||
+          circ.tipoId === "tue",
         // TUE: máx. 4 mm² no borne; chuveiro/ar sem teto
         secaoMax: circ.tipoId === "tue" ? 4 : null,
         // Queda acumulada: ramal principal + margem de descida (~10% do comprimento)
@@ -1115,6 +1126,8 @@ function polylineLength(verts) {
             fatorDemanda: projeto.fatorDemanda,
             metodoId: projeto.metodoEntrada || projeto.metodoInstalacao || "B1",
             tempId: projeto.tempAmbienteId || "30",
+            isolacao: projeto.isolacao || "pvc",
+            iccKA: projeto.iccKA != null ? Number(projeto.iccKA) : 6,
             quedaInternaMaxPct
           })
         : null;
@@ -1184,6 +1197,18 @@ function polylineLength(verts) {
         (c) => c.dimensionamento?.queda?.okTerminal !== false && c.dimensionamento?.quedaAcumulada?.ok !== false
       ),
       eletrodutoMm: eletIds.length ? eletIds[eletIds.length - 1] : null,
+      isolacao: projeto.isolacao || "pvc",
+      esquema: esquemaAterr,
+      choque: {
+        ok: circuits.filter((c) => c.dimensionamento?.choque?.status === "ok").length,
+        fail: circuits.filter((c) => c.dimensionamento?.choque?.status === "fail").length,
+        semPe: circuits.filter((c) => c.dimensionamento?.choque?.temPe === false).length,
+        porDr: circuits.filter((c) => c.dimensionamento?.choque?.porDr).length
+      },
+      i2t: {
+        ok: circuits.filter((c) => c.dimensionamento?.i2t?.ok).length,
+        alerta: circuits.filter((c) => c.dimensionamento?.i2t && !c.dimensionamento.i2t.ok).length
+      },
       alimentador: alimentador
         ? {
             secao: alimentador.cabo.secao,
@@ -1198,10 +1223,20 @@ function polylineLength(verts) {
     };
     if (dimResumo.fail) {
       avisos.push(
-        `${dimResumo.fail} circuito(s) com status crítico (dividir / Iz / queda).`
+        `${dimResumo.fail} circuito(s) com status crítico (dividir / Iz / queda / choque).`
       );
     } else if (dimResumo.warn) {
-      avisos.push(`${dimResumo.warn} circuito(s) com atenção (queda, DR ou ocupação).`);
+      avisos.push(`${dimResumo.warn} circuito(s) com atenção (queda, DR, PE, I²t ou ocupação).`);
+    }
+    if (dimResumo.choque.fail) {
+      avisos.push(
+        `${dimResumo.choque.fail} circuito(s) sem seccionamento garantido no esquema ${esquemaAterr} — use DR, curva B ou aumente a seção.`
+      );
+    }
+    if (dimResumo.choque.semPe) {
+      avisos.push(
+        `${dimResumo.choque.semPe} circuito(s) sem PE — a NBR 5410 exige condutor de proteção em todo circuito.`
+      );
     }
 
     return {
@@ -1211,6 +1246,8 @@ function polylineLength(verts) {
       peDireitoM: Math.max(2.2, Number(projeto.peDireitoM) || 2.8),
       aterramento: projeto.aterramento !== false,
       metodoInstalacao: projeto.metodoInstalacao || "B1",
+      isolacao: projeto.isolacao || "pvc",
+      esquemaAterramento: esquemaAterr,
       distanciaPadraoQdcM: distPadrao,
       fatorDemanda: alimentador?.entrada?.fatorDemanda ?? projeto.fatorDemanda,
       circuits,
@@ -1227,7 +1264,7 @@ function polylineLength(verts) {
       dimResumo,
       avisos: [...new Set(avisos)],
       disclaimer:
-        "Cálculos auxiliares com base em critérios simplificados da NBR 5410 (método, agrupamento, queda acumulada, ocupação, alimentador padrão→QDC). Não substitui projeto elétrico oficial.",
+        "Cálculos auxiliares com base em critérios da NBR 5410 (tabelas de Iz, agrupamento, queda acumulada, PE, I²t, seccionamento automático, ocupação, alimentador padrão→QDC). Não substitui projeto elétrico oficial.",
       geradoEm: new Date().toISOString()
     };
   }
