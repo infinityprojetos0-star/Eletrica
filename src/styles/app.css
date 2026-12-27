@@ -657,7 +657,8 @@ tr:hover td { background: rgba(61,180,255,0.03); }
   align-items: flex-start;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
-  background: rgba(8, 14, 22, 0.45);
+  background: var(--bg-soft);
+  color: var(--text);
   border: 1px solid var(--border);
   font-size: 0.86rem;
 }
@@ -1007,7 +1008,8 @@ tr:hover td { background: rgba(61,180,255,0.03); }
 .line-item-qty {
   width: 72px;
   flex-shrink: 0;
-  background: rgba(8,14,22,0.8);
+  background: var(--input-bg);
+  color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   padding: 8px;

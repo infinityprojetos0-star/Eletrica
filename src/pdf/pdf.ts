@@ -968,17 +968,324 @@ ${fontFaceCss()}
     doc.save("tabela-precos-voltes.pdf");
   }
 
+  /** As fontes padrão do jsPDF (WinAnsi) não têm símbolos técnicos. */
+  const PDF_SUBST = [
+    [/IΔn/g, "IDn"],
+    [/ΔV/g, "dV"],
+    [/Δ/g, "Delta "],
+    [/≤/g, "<="],
+    [/≥/g, ">="],
+    [/≈/g, "~"],
+    [/≠/g, "!="],
+    [/→/g, "->"],
+    [/←/g, "<-"],
+    [/(\d)\s*Ω/g, "$1 ohm"],
+    [/Ω/g, "ohm"],
+    [/−/g, "-"],
+    [/√/g, "raiz "],
+    [/φ/g, "phi"],
+    [/ρ/g, "rho"],
+    [/η/g, "eta"],
+    [/λ/g, "lambda"],
+    [/α/g, "alfa"],
+    [/β/g, "beta"],
+    [/⁻³/g, "^-3"],
+    [/⁻⁵/g, "^-5"],
+    [/⁻⁶/g, "^-6"],
+    [/⁻/g, "^-"],
+    [/[✓✔]/g, "OK"],
+    [/[✕✗]/g, "X"],
+    [/•/g, "-"],
+    [/[“”]/g, '"'],
+    [/[‘’]/g, "'"]
+  ];
+  function pdfSafe(s) {
+    let out = String(s ?? "");
+    PDF_SUBST.forEach(([re, rep]) => {
+      out = out.replace(re, rep);
+    });
+    return out.replace(/[^\x00-\xFF—–…·×°²³µ€]/g, "?");
+  }
+
+  const STATUS_TXT = { ok: "OK", warn: "ATENÇÃO", fail: "REVISAR" };
+
+  function rodape(doc, empresa) {
+    const pages = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= pages; i++) {
+      doc.setPage(i);
+      doc.setFont("helvetica", "italic");
+      doc.setFontSize(7);
+      doc.setTextColor(120);
+      const w = doc.internal.pageSize.getWidth();
+      const h = doc.internal.pageSize.getHeight();
+      doc.text(
+        pdfSafe(`${empresa?.nome || "VoltES"} · Documento auxiliar — não substitui projeto elétrico assinado (ART) · Página ${i}/${pages}`),
+        w / 2,
+        h - 7,
+        { align: "center" }
+      );
+    }
+  }
+
+  /**
+   * Relatório genérico de um módulo de norma.
+   * rel: { titulo, norma, entradas: [{label, value}], resumo: [{label, value}], checklist, avisos }
+   */
+  function normaRelatorio(rel, empresa) {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    registerFonts(doc);
+    headerLegacy(doc, empresa, pdfSafe(rel.titulo || "Verificação normativa"), pdfSafe(rel.norma || ""));
+    const tabela = { styles: { font: "helvetica", fontSize: 8.5, cellPadding: 1.8 }, headStyles: { fillColor: [11, 45, 92] }, margin: { left: 14, right: 14 } };
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(100);
+    doc.text(pdfSafe(`Gerado em ${new Date().toLocaleString("pt-BR")}`), 14, 37);
+    let y = 42;
+    if (rel.resumo?.length) {
+      doc.autoTable({ ...tabela, startY: y, head: [["Resultado", "Valor"]], body: rel.resumo.map((r) => [pdfSafe(r.label), pdfSafe(r.value)]) });
+      y = doc.lastAutoTable.finalY + 6;
+    }
+    if (rel.checklist?.length) {
+      doc.autoTable({
+        ...tabela,
+        startY: y,
+        head: [["Verificação", "Detalhe", "Status"]],
+        body: rel.checklist.map((c) => [pdfSafe(c.label), pdfSafe(c.detail), STATUS_TXT[c.status] || c.status]),
+        columnStyles: { 0: { cellWidth: 58 }, 2: { cellWidth: 20, halign: "center", fontStyle: "bold" } },
+        didParseCell: (d) => {
+          if (d.section === "body" && d.column.index === 2) {
+            const s = rel.checklist[d.row.index]?.status;
+            d.cell.styles.textColor = s === "fail" ? [198, 40, 40] : s === "warn" ? [200, 120, 0] : [27, 120, 60];
+          }
+        }
+      });
+      y = doc.lastAutoTable.finalY + 6;
+    }
+    if (rel.avisos?.length) {
+      doc.autoTable({ ...tabela, startY: y, head: [["Observações"]], body: rel.avisos.map((a) => [pdfSafe(a)]), headStyles: { fillColor: [200, 120, 0] } });
+      y = doc.lastAutoTable.finalY + 6;
+    }
+    if (rel.entradas?.length) {
+      doc.autoTable({ ...tabela, startY: y, head: [["Dado de entrada", "Valor"]], body: rel.entradas.map((r) => [pdfSafe(r.label), pdfSafe(r.value)]) });
+    }
+    rodape(doc, empresa);
+    const slug = String(rel.id || "norma").replace(/[^a-z0-9-]/gi, "");
+    doc.save(`verificacao-${slug}.pdf`);
+  }
+
+  /** Diagrama unifilar do QDC + quadro de cargas a partir da análise do projeto elétrico. */
+  function unifilarQuadro(analise, empresa, nomeProjeto = "") {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    registerFonts(doc);
+    const circuits = analise?.circuits || [];
+    const prot = analise?.protecao || {};
+    const alim = analise?.alimentador || null;
+    const titulo = pdfSafe(nomeProjeto ? `Unifilar — ${nomeProjeto}` : "Diagrama unifilar");
+    const sub = pdfSafe(`${analise?.sistemaLabel || ""} · ${analise?.esquemaAterramento || "TN"} · ${circuits.length} circuito(s)`);
+    headerLegacy(doc, empresa, titulo, sub);
+
+    const txt = (s, x, y, opts = {}) => doc.text(pdfSafe(s), x, y, opts);
+    const disj = (x, y, label) => {
+      // disjuntor: contato aberto com X no meio
+      doc.setDrawColor(20);
+      doc.setLineWidth(0.35);
+      doc.line(x, y, x, y + 3);
+      doc.line(x, y + 3, x + 2.4, y + 7);
+      doc.line(x - 1, y + 4, x + 1, y + 6);
+      doc.line(x + 1, y + 4, x - 1, y + 6);
+      doc.line(x, y + 8, x, y + 11);
+      if (label) {
+        doc.setFontSize(7.5);
+        txt(label, x + 4, y + 6.5);
+      }
+    };
+    const disjH = (x, y) => {
+      doc.line(x, y, x + 3, y);
+      doc.line(x + 3, y, x + 7, y - 2.4);
+      doc.line(x + 4, y - 1, x + 6, y + 1);
+      doc.line(x + 4, y + 1, x + 6, y - 1);
+      doc.line(x + 8, y, x + 11, y);
+    };
+
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(27);
+    const xBus = 40;
+    let y = 40;
+    doc.setFontSize(8);
+    txt("Rede EDP / medição", xBus + 7, y + 2);
+    doc.setLineWidth(0.35);
+    doc.rect(xBus - 4, y - 2, 8, 6);
+    txt("kWh", xBus, y + 2, { align: "center" });
+    y += 4;
+    doc.line(xBus, y, xBus, y + 3);
+    y += 3;
+    const dje = prot.disjuntorEntrada;
+    disj(xBus, y, dje ? `DJ entrada ${dje.polos}P ${dje.In} A` : "DJ entrada");
+    y += 11;
+    doc.setLineWidth(0.6);
+    doc.line(xBus, y, xBus, y + 12);
+    doc.setFontSize(7.5);
+    if (alim) {
+      txt(
+        `Alimentador ${alim.cabo?.secao} mm² ${alim.cabo?.material === "al" ? "Al" : "Cu"} · ${analise?.distanciaPadraoQdcM || 0} m · queda ${Number(alim.queda?.pct || 0).toFixed(2)}%`,
+        xBus + 4,
+        y + 7
+      );
+    }
+    y += 12;
+    const yQdc = y;
+    doc.setLineWidth(0.35);
+    const djg = prot.disjuntorGeral;
+    disj(xBus, y + 3, djg ? `DJ geral ${djg.polos}P ${djg.In} A` : "DJ geral");
+    doc.line(xBus, y, xBus, y + 3);
+    y += 14;
+    // DPS em derivação
+    doc.line(xBus, y, xBus + 20, y);
+    doc.rect(xBus + 20, y - 2.5, 8, 5);
+    doc.setFontSize(6.5);
+    txt("DPS", xBus + 24, y + 1, { align: "center" });
+    doc.line(xBus + 28, y, xBus + 32, y);
+    doc.line(xBus + 32, y - 2, xBus + 32, y + 2);
+    doc.setFontSize(7.5);
+    txt(prot.dps?.nome || "DPS classe II", xBus + 35, y + 1);
+    y += 5;
+    const idr = prot.idr;
+    if (idr) {
+      doc.line(xBus, y, xBus, y + 3);
+      doc.rect(xBus - 3, y + 3, 6, 6);
+      doc.setFontSize(6);
+      txt("DR", xBus, y + 7, { align: "center" });
+      doc.setFontSize(7.5);
+      txt(`${idr.nome} (circuitos marcados com *)`, xBus + 5, y + 7);
+      doc.line(xBus, y + 9, xBus, y + 12);
+      y += 12;
+    }
+    // barramento
+    doc.setLineWidth(0.9);
+    const rowH = 7;
+    const maxY = 270;
+    let barTop = y;
+    const fecharQuadro = (yEnd) => {
+      doc.setLineWidth(0.25);
+      doc.setDrawColor(11, 45, 92);
+      doc.setLineDashPattern([1.5, 1], 0);
+      doc.rect(xBus - 14, yQdc - 2, 172, yEnd - yQdc + 4);
+      doc.setLineDashPattern([], 0);
+      doc.setFontSize(7);
+      doc.setTextColor(11, 45, 92);
+      txt("QDC", xBus - 12, yQdc + 2);
+      doc.setTextColor(27);
+      doc.setDrawColor(20);
+    };
+    circuits.forEach((c, i) => {
+      if (y + rowH > maxY) {
+        doc.setLineWidth(0.9);
+        doc.line(xBus, barTop, xBus, y);
+        fecharQuadro(y);
+        doc.addPage();
+        headerLegacy(doc, empresa, titulo, "continuação");
+        y = 40;
+        barTop = y;
+      }
+      const yy = y + rowH / 2;
+      doc.setLineWidth(0.35);
+      doc.line(xBus, yy, xBus + 6, yy);
+      disjH(xBus + 6, yy);
+      doc.line(xBus + 17, yy, xBus + 24, yy);
+      doc.setFontSize(7.5);
+      const tipo = c.dimensionamento?.tipo?.label || c.tipoId || "";
+      txt(
+        `${c.id}${c.dr ? "*" : ""} · ${c.disjuntor || "—"} A ${c.curva || ""} · ${c.bitola || "—"} mm² · ${tipo} · ${Math.round(c.potenciaVA || 0)} VA · ${c.tensaoV || "—"} V · ${c.fase || "—"}`,
+        xBus + 26,
+        yy + 1
+      );
+      y += rowH;
+      if (i === circuits.length - 1) {
+        doc.setLineWidth(0.9);
+        doc.line(xBus, barTop, xBus, y - rowH / 2);
+        fecharQuadro(y);
+      }
+    });
+    if (!circuits.length) {
+      doc.setFontSize(9);
+      txt("Nenhum circuito — rode a análise do projeto primeiro.", xBus, y + 6);
+    }
+
+    // Quadro de cargas
+    doc.addPage();
+    headerLegacy(doc, empresa, "QUADRO DE CARGAS", pdfSafe(nomeProjeto || ""));
+    const body = circuits.map((c) => [
+      c.id,
+      pdfSafe(c.dimensionamento?.tipo?.label || c.tipoId || ""),
+      Math.round(c.potenciaVA || 0),
+      c.tensaoV || "",
+      Number(c.ib || 0).toFixed(1),
+      c.bitola || "",
+      `${c.disjuntor || ""} ${c.curva || ""}`.trim(),
+      c.dr ? "Sim" : "—",
+      c.fase || "—",
+      Number(c.comprimentoM || 0).toFixed(1),
+      Number(c.dimensionamento?.quedaAcumulada?.pct ?? c.dimensionamento?.queda?.pct ?? 0).toFixed(2)
+    ]);
+    const totalVA = circuits.reduce((s, c) => s + (Number(c.potenciaVA) || 0), 0);
+    body.push([
+      { content: "Total instalado", colSpan: 2, styles: { fontStyle: "bold" } },
+      { content: String(Math.round(totalVA)), styles: { fontStyle: "bold" } },
+      { content: "", colSpan: 8 }
+    ]);
+    doc.autoTable({
+      startY: 38,
+      head: [["Circ.", "Descrição", "VA", "V", "Ib (A)", "mm²", "DJ (A)", "DR", "Fase", "L (m)", "dV %"]],
+      body,
+      styles: { font: "helvetica", fontSize: 7.5, cellPadding: 1.5 },
+      headStyles: { fillColor: [11, 45, 92] },
+      margin: { left: 10, right: 10, top: 36, bottom: 16 },
+      didDrawPage: (d) => {
+        if (d.pageNumber > 1) headerLegacy(doc, empresa, "QUADRO DE CARGAS", "continuação");
+      }
+    });
+    let y2 = doc.lastAutoTable.finalY + 6;
+    const linhas = [];
+    if (analise?.balanceamento?.fases?.length) {
+      linhas.push(
+        `Balanceamento: ${analise.balanceamento.fases.map((f) => `${f.label || f.id} ${Number(f.correnteA || 0).toFixed(1)} A`).join(" · ")} · desequilíbrio ${analise.balanceamento.desequilibrioPct}%`
+      );
+    }
+    if (alim) {
+      linhas.push(
+        `Demanda: FD ${alim.entrada?.fatorDemanda ?? "—"} · Ib alimentador ${Number(alim.ib || 0).toFixed(1)} A · cabo ${alim.cabo?.secao} mm² · DJ ${alim.disjuntor?.In} A · queda total ${Number(alim.quedaTotalPct || 0).toFixed(2)}%`
+      );
+    }
+    if (prot.disjuntorGeral) linhas.push(`Proteção do QDC: ${prot.disjuntorGeral.nome} · ${prot.idr ? prot.idr.nome : "sem IDR"} · ${prot.dps?.nome || ""}`);
+    linhas.push(`Esquema de aterramento ${analise?.esquemaAterramento || "TN"} · isolação ${String(analise?.isolacao || "pvc").toUpperCase()} · método ${analise?.metodoInstalacao || "B1"}`);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(27);
+    linhas.forEach((l) => {
+      const ls = doc.splitTextToSize(pdfSafe(l), 186);
+      if (y2 + ls.length * 4.5 > 282) {
+        doc.addPage();
+        y2 = 20;
+      }
+      doc.text(ls, 12, y2);
+      y2 += ls.length * 4.5 + 1.5;
+    });
+    rodape(doc, empresa);
+    const slug = String(nomeProjeto || "projeto").normalize("NFD").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+    doc.save(`unifilar-${slug}.pdf`);
+  }
+
   /** Memorial técnico do dimensionamento (texto + checklist) */
   async function memorial(dim, empresa) {
     const doc = new jsPDF({ unit: "mm", format: "a4" });
     const isAlim = dim?.tipo?.id === "alimentador" || dim?._kind === "alimentador";
-    const texto =
-      (isAlim ? memorialAlimentadorTexto(dim) : memorialTexto(dim)) ||
-      JSON.stringify(dim, null, 2);
+    const texto = pdfSafe(
+      (isAlim ? memorialAlimentadorTexto(dim) : memorialTexto(dim)) || JSON.stringify(dim, null, 2)
+    );
     const escEmpresa = empresa?.nome || "VoltES";
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.text(isAlim ? "Memorial — alimentador padrão→QDC" : "Memorial de dimensionamento", 14, 18);
+    doc.text(isAlim ? "Memorial — alimentador padrão->QDC" : "Memorial de dimensionamento", 14, 18);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(100);
@@ -1003,5 +1310,5 @@ ${fontFaceCss()}
     doc.save(`memorial-${dim?.tipo?.id || "circuito"}-${dim?.cabo?.secao || "x"}mm.pdf`);
   }
 
-export { orcamento, contrato, financeiro, tabelaPrecos, memorial, preloadBrand };
-export const PDF = { orcamento, contrato, financeiro, tabelaPrecos, memorial, preloadBrand };
+export { orcamento, contrato, financeiro, tabelaPrecos, memorial, normaRelatorio, unifilarQuadro, pdfSafe, preloadBrand };
+export const PDF = { orcamento, contrato, financeiro, tabelaPrecos, memorial, normaRelatorio, unifilarQuadro, pdfSafe, preloadBrand };

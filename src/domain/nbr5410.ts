@@ -348,7 +348,66 @@ import { getPrecoByModo } from "../data/catalog";
     { id: "55", label: "55 °C", k: 0.61, kXlpe: 0.76, kSolo: 0.55, kSoloXlpe: 0.71 }
   ];
 
-  function cabosDoMetodo(metodoId, opts = {}) {
+  /**
+   * NBR 5410 Tabelas 42–45 — fator de agrupamento por arranjo.
+   * nCircuitos: 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 20 (camadas únicas param em 9).
+   */
+  const ARRANJOS_AGRUPAMENTO = [
+    { id: "feixe", label: "Feixe / eletroduto / embutido (A–F)", n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 20], k: [1, 0.8, 0.7, 0.65, 0.6, 0.57, 0.54, 0.52, 0.5, 0.45, 0.41, 0.38] },
+    { id: "parede", label: "Camada única em parede / piso / bandeja não perfurada (C)", n: [1, 2, 3, 4, 5, 6, 7, 8, 9], k: [1, 0.85, 0.79, 0.75, 0.73, 0.72, 0.72, 0.71, 0.7] },
+    { id: "teto", label: "Camada única no teto (C)", n: [1, 2, 3, 4, 5, 6, 7, 8, 9], k: [0.95, 0.81, 0.72, 0.68, 0.66, 0.64, 0.63, 0.62, 0.61] },
+    { id: "bandeja", label: "Camada única em bandeja perfurada (E/F)", n: [1, 2, 3, 4, 5, 6, 7, 8, 9], k: [1, 0.88, 0.82, 0.77, 0.75, 0.73, 0.73, 0.72, 0.72] },
+    { id: "leito", label: "Camada única em leito / suporte (E/F)", n: [1, 2, 3, 4, 5, 6, 7, 8, 9], k: [1, 0.87, 0.82, 0.8, 0.8, 0.79, 0.79, 0.78, 0.78] }
+  ];
+
+  /** Tabela 44 — cabos diretamente enterrados (espaçamento entre cabos). */
+  const AGRUP_ENTERRADO_DIRETO = {
+    espacamentos: ["nulo", "1d", "0.125", "0.25", "0.5"],
+    k: { 2: [0.75, 0.8, 0.85, 0.9, 0.9], 3: [0.65, 0.7, 0.75, 0.8, 0.85], 4: [0.6, 0.6, 0.7, 0.75, 0.8], 5: [0.55, 0.55, 0.65, 0.7, 0.8], 6: [0.5, 0.55, 0.6, 0.7, 0.8] }
+  };
+
+  /** Tabela 45 — cabos em eletrodutos enterrados (um cabo por duto). */
+  const AGRUP_ENTERRADO_DUTO = {
+    espacamentos: ["nulo", "0.25", "0.5", "1.0"],
+    k: { 2: [0.85, 0.9, 0.95, 0.95], 3: [0.75, 0.85, 0.9, 0.95], 4: [0.7, 0.8, 0.85, 0.9], 5: [0.65, 0.8, 0.85, 0.9], 6: [0.6, 0.8, 0.8, 0.9] }
+  };
+
+  /** Tabela 41 — resistividade térmica do solo (K·m/W), referência 2,5. */
+  const FATOR_RESISTIVIDADE_SOLO = [
+    { rho: 1, k: 1.18 },
+    { rho: 1.5, k: 1.1 },
+    { rho: 2, k: 1.05 },
+    { rho: 2.5, k: 1 },
+    { rho: 3, k: 0.96 }
+  ];
+
+  function fatorAgrupamentoDetalhado({ arranjo = "feixe", nCircuitos = 1, espacamento = "nulo" }: any = {}) {
+    const n = Math.max(1, Math.round(Number(nCircuitos) || 1));
+    if (arranjo === "enterrado-direto" || arranjo === "enterrado-duto") {
+      if (n <= 1) return 1;
+      const tab = arranjo === "enterrado-direto" ? AGRUP_ENTERRADO_DIRETO : AGRUP_ENTERRADO_DUTO;
+      const idx = Math.max(0, tab.espacamentos.indexOf(String(espacamento)));
+      return tab.k[Math.min(6, n)][idx];
+    }
+    const arr = ARRANJOS_AGRUPAMENTO.find((a) => a.id === arranjo) || ARRANJOS_AGRUPAMENTO[0];
+    let k = arr.k[arr.k.length - 1];
+    for (let i = 0; i < arr.n.length; i++) {
+      if (n <= arr.n[i]) {
+        k = arr.k[i];
+        break;
+      }
+    }
+    return k;
+  }
+
+  function fatorResistividadeSolo(rho) {
+    const r = Number(rho);
+    if (!(r > 0)) return 1;
+    const row = FATOR_RESISTIVIDADE_SOLO.find((x) => r <= x.rho + 1e-9);
+    return row ? row.k : FATOR_RESISTIVIDADE_SOLO[FATOR_RESISTIVIDADE_SOLO.length - 1].k;
+  }
+
+  function cabosDoMetodo(metodoId, opts: any = {}) {
     return tabelaIz({ ...opts, metodoId }).tabela;
   }
 
@@ -388,7 +447,7 @@ import { getPrecoByModo } from "../data/catalog";
     return P / (V * cos);
   }
 
-  function fatorK(agrupamentoId, tempId, opts = {}) {
+  function fatorK(agrupamentoId, tempId, opts: any = {}) {
     const ka = FATOR_AGRUPAMENTO.find((x) => x.id === agrupamentoId)?.k ?? 1;
     const row = FATOR_TEMP.find((x) => x.id === String(tempId));
     const xlpe = normIsolacao(opts.isolacao) === "xlpe";
@@ -401,13 +460,13 @@ import { getPrecoByModo } from "../data/catalog";
     return { ka, kt, k: ka * kt };
   }
 
-  function izCabo(secao, k, metodoId = "B1", opts = {}) {
+  function izCabo(secao, k, metodoId = "B1", opts: any = {}) {
     const cabo = cabosDoMetodo(metodoId, opts).find((c) => c.secao === secao);
     if (!cabo) return 0;
     return cabo.iz * (Number(k) || 1);
   }
 
-  function escolherCabo(ib, secaoMin, k, secaoMax = null, metodoId = "B1", opts = {}) {
+  function escolherCabo(ib, secaoMin, k, secaoMax = null, metodoId = "B1", opts: any = {}) {
     const tabela = cabosDoMetodo(metodoId, opts);
     for (const cabo of tabela) {
       if (cabo.secao + 1e-9 < secaoMin) continue;
@@ -546,7 +605,7 @@ import { getPrecoByModo } from "../data/catalog";
    * TN: Zs·Ia ≤ U0 pelo método convencional → Lmax = 0,8·U0·Sf / (ρ·(1+m)·Ia), m = Sf/Spe.
    * TT: DR obrigatório com RA·IΔn ≤ 50 V. IT: exige DSI; 2ª falta ≈ TN com Lmax/2.
    */
-  function verificarSeccionamento(input = {}) {
+  function verificarSeccionamento(input: any = {}) {
     const esquema = ["TN", "TT", "IT"].includes(String(input.esquema || "").toUpperCase())
       ? String(input.esquema).toUpperCase()
       : "TN";
@@ -687,7 +746,7 @@ import { getPrecoByModo } from "../data/catalog";
    * Dimensiona demanda, cabo, DJ de entrada e queda neste trecho;
    * soma com a maior queda interna para checar 4% / 7%.
    */
-  function dimensionarAlimentadorEntrada(input = {}) {
+  function dimensionarAlimentadorEntrada(input: any = {}) {
     const avisos = [];
     const comprimentoM = Math.max(0, Number(input.comprimentoM) || 0);
     const tensaoV = Number(input.tensaoV) || 220;
@@ -817,7 +876,7 @@ import { getPrecoByModo } from "../data/catalog";
       avisos.push("Informe a distância padrão → QDC para dimensionar o alimentador.");
     }
 
-    const result = {
+    const result: any = {
       tipo: { id: "alimentador", label: "Alimentador padrão → QDC" },
       uso,
       entrada: {
@@ -1035,7 +1094,7 @@ import { getPrecoByModo } from "../data/catalog";
   }
 
   /** Sugere divisão de circuito quando Ib/bitola estouram. */
-  function sugerirDivisaoCircuito({ potenciaW, tipoId, maxPorCircuitoW }) {
+  function sugerirDivisaoCircuito({ potenciaW, tipoId, maxPorCircuitoW = 0 }) {
     const tipo = tipoById(tipoId);
     const P = Number(potenciaW) || 0;
     const teto =
@@ -1180,7 +1239,17 @@ import { getPrecoByModo } from "../data/catalog";
     const esquema = ["TN", "TT", "IT"].includes(String(input.esquema || "").toUpperCase())
       ? String(input.esquema).toUpperCase()
       : "TN";
-    const { ka, kt, k } = fatorK(input.agrupamentoId || "1", input.tempId || "30", { isolacao, metodoId });
+    const fk = fatorK(input.agrupamentoId || "1", input.tempId || "30", { isolacao, metodoId });
+    const kt = fk.kt;
+    const arranjo = input.arranjo && input.arranjo !== "auto" ? String(input.arranjo) : null;
+    const nCircAgr =
+      Number(input.nCircuitosEletroduto) ||
+      (String(input.agrupamentoId || "1") === "7+" ? 7 : parseInt(String(input.agrupamentoId || "1"), 10) || 1);
+    const ka = arranjo
+      ? fatorAgrupamentoDetalhado({ arranjo, nCircuitos: nCircAgr, espacamento: input.espacamento })
+      : fk.ka;
+    const kSolo = metodoId === "D" ? fatorResistividadeSolo(input.resistividadeSolo) : 1;
+    const k = ka * kt * kSolo;
     const forcarDr =
       input.dr === true || (input.dr !== false && (tipo.drRecomendado || esquema === "TT"));
 
@@ -1390,7 +1459,7 @@ import { getPrecoByModo } from "../data/catalog";
       temPe,
       u0: input.u0
     };
-    const choque = verificarSeccionamento({
+    const choque: any = verificarSeccionamento({
       ...choqueBase,
       dr: forcarDr,
       secaoFase: secao,
@@ -1415,7 +1484,7 @@ import { getPrecoByModo } from "../data/catalog";
       );
     }
 
-    const result = {
+    const result: any = {
       tipo,
       entrada: {
         potenciaW,
@@ -1430,7 +1499,9 @@ import { getPrecoByModo } from "../data/catalog";
         tempId: input.tempId || "30",
         ka,
         kt,
+        kSolo,
         k,
+        arranjo,
         secaoMax,
         material,
         isolacao,
@@ -1482,7 +1553,7 @@ import { getPrecoByModo } from "../data/catalog";
       `MEMORIAL DE DIMENSIONAMENTO (assistente NBR 5410)`,
       `Tipo: ${dim.tipo?.label || "—"}`,
       `Potência: ${e.potenciaW} W · Tensão: ${e.tensaoV} V · FP: ${e.fp} · Fases: ${e.fases}`,
-      `Método: ${e.metodoId || "B1"} · Agrupamento: ${e.agrupamentoId} (ka=${e.ka}) · Temp: ${e.tempId} (kt=${e.kt})`,
+      `Método: ${e.metodoId || "B1"} · Agrupamento: ${e.arranjo ? `${e.arranjo} · ` : ""}${e.agrupamentoId} (ka=${e.ka}) · Temp: ${e.tempId} (kt=${e.kt})${e.kSolo && e.kSolo !== 1 ? ` · solo ks=${e.kSolo}` : ""}`,
       `Comprimento: ${e.comprimentoM} m · Condutores: ${dim.nCondutores} · Carregados: ${e.nCarregados || 2}`,
       `Ib = ${dim.ib?.toFixed(2)} A`,
       `Cabo: ${dim.cabo?.secao} mm² ${labelCabo(e.material, e.isolacao)} · Iz=${dim.cabo?.iz} A · Iz·k=${dim.cabo?.izCorrigida?.toFixed(1)} A`,
@@ -1763,11 +1834,16 @@ export {
   ESQUEMAS_ATERRAMENTO,
   K_CURTO,
   tabelaIz,
+  ARRANJOS_AGRUPAMENTO,
+  fatorAgrupamentoDetalhado,
+  fatorResistividadeSolo,
   secaoPE,
   energiaPassanteDisjuntor,
   verificarI2t,
   verificarSeccionamento,
-  u0Circuito
+  u0Circuito,
+  fatorK,
+  secaoComercialAcima
 };
 export const NBR5410 = {
   TIPOS,
@@ -1806,6 +1882,9 @@ export const NBR5410 = {
   ESQUEMAS_ATERRAMENTO,
   K_CURTO,
   tabelaIz,
+  ARRANJOS_AGRUPAMENTO,
+  fatorAgrupamentoDetalhado,
+  fatorResistividadeSolo,
   secaoPE,
   energiaPassanteDisjuntor,
   verificarI2t,

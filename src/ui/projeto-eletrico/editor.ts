@@ -4,6 +4,7 @@
  */
 // @ts-nocheck
 import { getPrecoByModo } from "../../data/catalog";
+import { PDF } from "../../pdf/pdf";
 import {
   TIPOS_PONTO,
   TIPOS_ARCH,
@@ -3473,8 +3474,22 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
                 : `<li class="hint">Nenhum IDR exigido neste quadro.</li>`
             }
           </ul>
-          <p class="hint">1 IDR/quadro · ${prot.resumo?.qtdDpsModulos || 0} módulo(s) DPS · ${escapeHtml(prot.label || "")}</p>`
+          <p class="hint">1 IDR/quadro · ${prot.resumo?.qtdDpsModulos || 0} módulo(s) DPS · ${escapeHtml(prot.label || "")}</p>
+          <button type="button" class="btn btn-secondary btn-sm" id="peUnifilar" style="margin-top:8px">Unifilar + quadro de cargas (PDF)</button>`
         : `<p class="hint">Rode a análise para dimensionar DJ geral, IDR e DPS.</p>`;
+
+      const prev = a?.previsao;
+      const prevHtml = prev?.comodos?.length
+        ? `<ul class="nbr-checklist pe-nbr-checklist">
+            ${prev.comodos
+              .map(
+                (c) =>
+                  `<li class="${c.ok ? "ok" : "fail"}"><span class="nbr-check-ico">${c.ok ? "✓" : "!"}</span> <strong>${escapeHtml(c.nome)}</strong> · ${c.area} m² · luz ${c.previsto.pontosLuz}/1 · TUG ${c.previsto.tomadas}/${c.tugMin} (${escapeHtml(c.classeLabel)})</li>`
+              )
+              .join("")}
+          </ul>
+          <p class="hint">Mínimo: iluminação ${prev.totalIlumVA} VA · TUG ${prev.totalTugVA} VA</p>`
+        : `<p class="hint">Desenhe os cômodos (com nome) para conferir os mínimos de tomadas e luz.</p>`;
 
       const alimHtml = alim
         ? `<ul class="hint" style="margin:0;padding-left:16px;line-height:1.45">
@@ -3722,6 +3737,10 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
             ${protHtml}
           </div>
           <div class="pe-side-block">
+            <h3>Previsão mínima (NBR 9.5.2)</h3>
+            ${prevHtml}
+          </div>
+          <div class="pe-side-block">
             <h3>Balanceamento</h3>
             ${balHtml}
           </div>
@@ -3769,6 +3788,18 @@ function drawTrianguloTomada(ctx, cx, cy, sizePx, fillMode, stroke, lw) {
         </div>
         <p class="hint pe-analysis-foot">${escapeHtml(a?.disclaimer || "Auxiliar de projeto — confirme no projeto oficial.")}</p>
       `;
+
+      const btnUni = analysis.querySelector("#peUnifilar");
+      if (btnUni) {
+        btnUni.onclick = () => {
+          try {
+            PDF.unifilarQuadro(projeto.lastAnalise, ctx.getEmpresa?.() || {}, projeto.nome || "");
+          } catch (err) {
+            console.error(err);
+            ctx.toast?.("Erro ao gerar o unifilar");
+          }
+        };
+      }
 
       analysis.querySelectorAll(".pe-circ[data-circ]").forEach((el) => {
         el.onclick = () => {

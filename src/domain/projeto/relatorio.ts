@@ -928,7 +928,30 @@ function montarMateriaisPorCircuito(projeto, circuits, produtos, modo, _wago) {
   });
 }
 
+/**
+ * O DJ geral do QDC não pode ser maior que o DJ de entrada (dimensionado pela demanda):
+ * o de montante deve ser ≥ o de jusante para haver coordenação.
+ */
+function coordenarGeralComEntrada(protecao, inEntrada, fatorDemanda) {
+  const g = protecao?.disjuntorGeral;
+  const inE = Number(inEntrada) || 0;
+  if (!g || !inE || g.In <= inE) return protecao;
+  g.In = inE;
+  g.nome = `Disjuntor geral ${labelPolosDj(g.polos)} ${inE}A`;
+  g.nota = `Limitado ao DJ de entrada (demanda · FD ${fatorDemanda ?? "—"}) — geral ≤ entrada para coordenação`;
+  const idr = protecao.idr;
+  if (idr) {
+    const inIdr = pickIn(DR_INS, inE);
+    idr.In = inIdr;
+    idr.nome = `IDR ${idr.polos}P ${inIdr}A ${idr.IDeltaN || 30}mA`;
+    if (inIdr < inE) idr.nota = `${idr.nota || ""} · corrente acima de ${inIdr} A: divida os circuitos em mais de um IDR`.trim();
+    protecao.drs = [idr];
+  }
+  return protecao;
+}
+
 export {
+  coordenarGeralComEntrada,
   resolveSistema,
   labelSistema,
   nFasesOf,

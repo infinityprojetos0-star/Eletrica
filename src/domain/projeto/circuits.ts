@@ -5,6 +5,7 @@
 import { getPrecoByModo } from "../../data/catalog";
 import { NBR5410 } from "../nbr5410";
 import { PreProjeto } from "../preprojeto";
+import { previsaoProjeto } from "../normas/previsao";
 import {
   normalizePoint,
   circKindOf,
@@ -36,6 +37,7 @@ import {
   comprimentoPath3D,
   balancearCargas,
   dimensionarProtecao,
+  coordenarGeralComEntrada,
   contarWagos,
   montarMateriaisPorCircuito
 } from "./relatorio";
@@ -1143,6 +1145,12 @@ function polylineLength(verts) {
           secaoMm2: alimentador.cabo.secao,
           nota: `Padrão → QDC · ${distPadrao} m · FD ${alimentador.entrada.fatorDemanda}`
         };
+        coordenarGeralComEntrada(protecao, alimentador.disjuntor.In, alimentador.entrada.fatorDemanda);
+        if (protecao.idr) {
+          circuits.forEach((c) => {
+            if (c.protecao?.dr) c.protecao.dr = { ...protecao.idr, compartilhado: true };
+          });
+        }
       }
     }
 
@@ -1177,6 +1185,9 @@ function polylineLength(verts) {
         ? NBR5410.validarProjeto({ ...projeto, points: pointsOut, conduits })
         : { ok: true, issues: [] };
     (validacao.issues || []).forEach((iss) => avisos.push(iss.msg));
+
+    const previsao = previsaoProjeto({ ...projeto, points: pointsOut });
+    previsao.avisos.forEach((a) => avisos.push(a));
 
     const quedas = circuits
       .map((c) => Number(c.dimensionamento?.quedaAcumulada?.pct ?? c.dimensionamento?.queda?.pct ?? 0))
@@ -1261,6 +1272,7 @@ function polylineLength(verts) {
       wago,
       alimentador,
       validacao,
+      previsao,
       dimResumo,
       avisos: [...new Set(avisos)],
       disclaimer:

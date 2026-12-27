@@ -6,6 +6,8 @@ import { Store } from "../store/store";
 import { PDF } from "../pdf/pdf";
 import { NBR5410 } from "../domain/nbr5410";
 import { PreProjeto } from "../domain/preprojeto";
+import { renderNormas } from "./normas";
+import { previsaoComodo } from "../domain/normas/previsao";
 import { ProjetoEletrico } from "./projeto-eletrico/editor";
 import { sugerirServicosProjeto } from "../domain/projeto/circuits";
 import {
@@ -1745,6 +1747,7 @@ export function initApp() {
     const tabs = [
       { id: "ambientes", label: "Ambientes" },
       { id: "nbr5410", label: "NBR 5410" },
+      { id: "normas", label: "Normas" },
       { id: "corrente", label: "Corrente" },
       { id: "potencia", label: "Potência" },
       { id: "queda", label: "Queda de tensão" },
@@ -1774,6 +1777,10 @@ export function initApp() {
     }
     if (calcTab === "nbr5410") {
       renderDimNBR(box);
+      return;
+    }
+    if (calcTab === "normas") {
+      renderNormas(box, { empresa: () => getState().empresa, toast });
       return;
     }
 
@@ -1956,7 +1963,7 @@ export function initApp() {
               <div class="card room-card" data-room="${c.id}">
                 <div class="room-card-head">
                   <div>
-                    <input class="room-name" data-field="nome" data-id="${c.id}" value="${c.nome}" />
+                    <input class="room-name" data-field="nome" data-id="${c.id}" value="${escapeHtml(c.nome)}" />
                     <div class="room-meta">Área aprox. <input type="number" min="1" step="1" data-field="area" data-id="${c.id}" value="${c.area}" style="width:64px" /> m²</div>
                   </div>
                   <button class="btn btn-sm btn-danger" data-del-room="${c.id}">Remover</button>
@@ -2056,6 +2063,38 @@ export function initApp() {
     bindPreProjetoResultActions(box);
   }
 
+  function escapeHtml(s) {
+    return String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+  }
+
+  function renderPrevisaoMinimaHtml(comodos) {
+    const lista = (comodos || []).map((cm) =>
+      previsaoComodo({
+        nome: cm.nome,
+        presetId: cm.presetId,
+        area: cm.area,
+        previsto: {
+          pontosLuz: Number(cm.pontosLuz) || 0,
+          tomadas: (Number(cm.tomadas10) || 0) + (Number(cm.tomadas20) || 0)
+        }
+      })
+    );
+    if (!lista.length) return "";
+    const pend = lista.filter((x) => !x.ok).length;
+    return `
+      <h4 style="font-family:var(--display);margin:14px 0 8px">Mínimo NBR 5410 (9.5.2) ${pend ? `<span class="badge badge-pendente">${pend} cômodo(s) abaixo</span>` : `<span class="badge badge-aprovado">OK</span>`}</h4>
+      <div class="nbr-checklist">
+        ${lista
+          .map(
+            (x) =>
+              `<div class="nbr-check nbr-check-${x.ok ? "ok" : "warn"}"><span>${x.ok ? "✓" : "!"}</span><div><strong>${escapeHtml(x.nome)}</strong><div class="hint">Luz ≥ ${x.iluminacaoMinVA} VA · TUG ≥ ${x.tugMin} (${x.previsto.tomadas} previstas) · ${x.tugMinVA} VA</div></div></div>`
+          )
+          .join("")}
+      </div>
+      <p class="hint" style="margin-top:6px">Perímetro estimado pela área (cômodo quadrado). Cozinha/serviço: 1 TUG a cada 3,5 m; sala/quarto: 1 a cada 5 m.</p>
+    `;
+  }
+
   function renderPreProjetoResultadoHtml(r) {
     const c = r.circuitos;
     return `
@@ -2077,6 +2116,7 @@ export function initApp() {
       <div style="font-size:.82rem;color:var(--text-muted);margin:12px 0">
         Potência prevista (VA aproximados): <strong>${Math.round(c.potenciaPrevistaVA).toLocaleString("pt-BR")} VA</strong>
       </div>
+      ${r.uso === "residencial" ? renderPrevisaoMinimaHtml(preProjetoState.comodos) : ""}
 
       <h4 style="font-family:var(--display);margin:14px 0 8px">Materiais estimados</h4>
       <div class="table-wrap" style="max-height:220px;overflow:auto">
@@ -2315,6 +2355,7 @@ export function initApp() {
           openModal,
           closeModal,
           toast,
+          getEmpresa: () => getState().empresa,
           onSave: (next) => {
             const list = (getState().projetos || []).slice();
             const idx = list.findIndex((p) => p.id === next.id);
@@ -2602,6 +2643,15 @@ export function initApp() {
             <div class="field"><label>Agrupamento</label>
               <select id="nbrAgr">${NBR5410.FATOR_AGRUPAMENTO.filter((a) => !String(a.id).includes("-") && a.id !== "8+").map((a) => `<option value="${a.id}">${a.label}</option>`).join("")}</select>
             </div>
+            <div class="field"><label>Arranjo (Tab. 42–45)</label>
+              <select id="nbrArranjo">
+                <option value="auto">Padrão (feixe simplificado)</option>
+                ${NBR5410.ARRANJOS_AGRUPAMENTO.map((a) => `<option value="${a.id}">${a.label}</option>`).join("")}
+                <option value="enterrado-direto">Cabos diretamente enterrados</option>
+                <option value="enterrado-duto">Eletrodutos enterrados</option>
+              </select>
+            </div>
+            <div class="field"><label>Resistividade térmica do solo (K·m/W, método D)</label><input id="nbrSolo" type="number" value="2.5" min="0.5" max="3" step="0.5" /></div>
             <div class="field"><label>Temp. ambiente (solo no método D)</label>
               <select id="nbrTemp">${NBR5410.FATOR_TEMP.map((a) => `<option value="${a.id}" ${a.id === "30" ? "selected" : ""}>${a.label}</option>`).join("")}</select>
             </div>
@@ -2798,6 +2848,8 @@ export function initApp() {
         fp: Number(document.getElementById("nbrFp").value),
         metodoId: document.getElementById("nbrMetodo").value,
         agrupamentoId: document.getElementById("nbrAgr").value,
+        arranjo: document.getElementById("nbrArranjo").value,
+        resistividadeSolo: Number(document.getElementById("nbrSolo").value) || 2.5,
         tempId: document.getElementById("nbrTemp").value,
         polos: Number(document.getElementById("nbrPolos").value),
         fases: Number(document.getElementById("nbrPolos").value) === 3 ? 3 : 1,

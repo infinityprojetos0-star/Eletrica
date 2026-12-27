@@ -258,7 +258,7 @@ import { getPrecoByModo, uid } from "../data/catalog";
     };
   }
 
-  function line(produtos, id, nomeFallback, qtd, unidade, modo, nota) {
+  function line(produtos, id, nomeFallback, qtd, unidade, modo, nota = undefined) {
     if (qtd <= 0) return null;
     const p = (produtos || []).find((x) => x.id === id);
     if (p) {
@@ -388,7 +388,7 @@ import { getPrecoByModo, uid } from "../data/catalog";
     const find = (pred) => list.find(pred);
     const itens = [];
 
-    const add = (sv, qtd, nomeExtra) => {
+    const add = (sv, qtd, nomeExtra = undefined) => {
       if (!sv || qtd <= 0) return;
       itens.push({
         tipo: "servico",
